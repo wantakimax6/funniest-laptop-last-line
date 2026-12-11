@@ -40,10 +40,51 @@ def check(line):
         return "line must be a single line"
     if line.strip() != line or not line.strip():
         return "line must not be blank or padded with whitespace"
+    # Reject tabs and other control characters: they can render
+    # invisibly in a judge's viewer and corrupt a one-line entry.
+    for ch in line:
+        if ch == "\t" or ord(ch) < 0x20 or ord(ch) == 0x7F:
+            return "line contains a tab or control character"
+    if "  " in line:
+        return "line must use single spaces between words"
+    if line[-1] not in ".!?":
+        return "line must end with terminal punctuation"
     try:
         line.encode("utf-8")
     except UnicodeEncodeError as exc:
         return "line is not valid UTF-8 text: %s" % exc
+    words = line.split(" ")
+    if any(not word for word in words):
+        return "line contains an empty word (stray spacing)"
+    if not 3 <= len(words) <= 30:
+        return "line is %d words, expected a single sentence of 3-30" % len(words)
+    if not any(ch.isalpha() for ch in line):
+        return "line must contain at least one letter"
+    return None
+
+
+def self_test():
+    """Guard the validator itself with known good/bad samples.
+
+    If a future edit breaks check(), this fails loudly before any
+    entry is written instead of silently shipping an invalid line.
+    """
+    good = "A short, valid last line."
+    bad_samples = [
+        "",
+        " padded at the start.",
+        "padded at the end. ",
+        "two\nlines in one entry.",
+        "a\ttab hiding inside.",
+        "double  space inside.",
+        "no terminal punctuation",
+        "x" * (MAX_CHARS + 1) + ".",
+    ]
+    if check(good) is not None:
+        return "self-test failed: valid sample was rejected"
+    for sample in bad_samples:
+        if check(sample) is None:
+            return "self-test failed: invalid sample %r was accepted" % sample
     return None
 
 
@@ -69,13 +110,19 @@ def write_atomically(line, out_path):
 
 
 def main():
-    problem = check(LINE)
+    problem = self_test() or check(LINE)
     if problem is not None:
         print(problem, file=sys.stderr)
         return 1
     out_dir = os.environ.get("MAKEFUN_OUTPUT_DIR", "/output")
+    if not out_dir.strip():
+        print("MAKEFUN_OUTPUT_DIR is set but empty", file=sys.stderr)
+        return 1
     try:
         os.makedirs(out_dir, exist_ok=True)
+        if not os.path.isdir(out_dir):
+            print("output path is not a directory: %s" % out_dir, file=sys.stderr)
+            return 1
         write_atomically(LINE, os.path.join(out_dir, "entry.txt"))
     except OSError as exc:
         print("could not write entry: %s" % exc, file=sys.stderr)
