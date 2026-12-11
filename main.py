@@ -12,7 +12,11 @@ Before writing, the program validates its own line against the
 bounty gate (one line, 1 to 120 characters, no surrounding
 whitespace) and refuses to write anything invalid. The write is
 atomic (temp file, then rename) and read back afterwards, so the
-bytes on disk are provably the validated line.
+bytes on disk are provably the validated line. The output file is
+explicitly chmodded to 0644 (and the output directory to 0755 where
+permitted): tempfile.mkstemp creates its file 0600, and the atomic
+rename would otherwise carry that private mode onto entry.txt,
+leaving it unreadable to a grader running as a different user.
 """
 
 import os
@@ -98,6 +102,14 @@ def write_atomically(line, out_path):
             handle.flush()
             os.fsync(handle.fileno())
         os.replace(tmp_path, out_path)
+        # mkstemp's 0600 mode survives the rename; make the entry
+        # world-readable so a grader running as another user can
+        # read it (mode 0644), and keep the directory traversable.
+        os.chmod(out_path, 0o644)
+        try:
+            os.chmod(out_dir, 0o755)
+        except OSError:
+            pass
     except BaseException:
         try:
             os.unlink(tmp_path)
